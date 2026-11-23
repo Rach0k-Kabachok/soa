@@ -1,0 +1,7 @@
+{
+  "identities": [{
+    "name": "local",
+    "credentials": [{"accessKey": "s3admin", "secretKey": "s3password"}],
+    "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+  }]
+}

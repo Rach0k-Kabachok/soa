@@ -1,0 +1,177 @@
+{
+  "uid": "cinema",
+  "title": "Online Cinema",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "10s",
+  "timezone": "utc",
+  "time": {
+    "from": "now-8d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Retention Cohort Heatmap",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT toString(date) AS Cohort, maxIfOrNull(value, dimension='0') AS `Day 0`, maxIfOrNull(value, dimension='1') AS `Day 1`, maxIfOrNull(value, dimension='2') AS `Day 2`, maxIfOrNull(value, dimension='3') AS `Day 3`, maxIfOrNull(value, dimension='4') AS `Day 4`, maxIfOrNull(value, dimension='5') AS `Day 5`, maxIfOrNull(value, dimension='6') AS `Day 6`, maxIfOrNull(value, dimension='7') AS `Day 7` FROM daily_metrics WHERE metric='retention' GROUP BY date ORDER BY date",
+          "format": 1,
+          "queryType": "sql",
+          "editorType": "sql",
+          "pluginVersion": "4.15.0"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "center"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^Day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-RdYlGr"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "DAU",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT toDateTime(date, 'UTC') AS time, value AS DAU FROM daily_metrics WHERE metric='dau' ORDER BY time",
+          "format": 0,
+          "queryType": "sql",
+          "editorType": "sql",
+          "pluginVersion": "4.15.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "View conversion",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "rawSql": "SELECT toDateTime(date, 'UTC') AS time, value AS conversion FROM daily_metrics WHERE metric='conversion' ORDER BY time",
+          "format": 0,
+          "queryType": "sql",
+          "editorType": "sql",
+          "pluginVersion": "4.15.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    }
+  ]
+}

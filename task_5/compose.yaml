@@ -1,0 +1,174 @@
+name: cinema
+
+x-kafka: &kafka
+  image: apache/kafka:3.9.1
+  restart: unless-stopped
+  environment: &kafka-env
+    CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:9093
+    KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+    KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 2
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    KAFKA_LOG_DIRS: /var/lib/kafka/data
+    KAFKA_HEAP_OPTS: -Xms128m -Xmx256m
+  healthcheck:
+    test: [CMD-SHELL, "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
+    interval: 10s
+    timeout: 10s
+    retries: 20
+    start_period: 20s
+
+x-app: &app
+  image: cinema-app
+  build: .
+  restart: unless-stopped
+  healthcheck:
+    test: [CMD, wget, -qO-, http://127.0.0.1:8080/health]
+    interval: 10s
+    timeout: 3s
+    retries: 20
+
+services:
+  kafka1:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka1:9092
+    volumes: [broker1:/var/lib/kafka/data]
+  kafka2:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker
+      KAFKA_LISTENERS: PLAINTEXT://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka2:9092
+    volumes: [broker2:/var/lib/kafka/data]
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.8.0
+    restart: unless-stopped
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka1:9092,kafka2:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 2
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: BACKWARD
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+    depends_on:
+      kafka1: {condition: service_healthy}
+      kafka2: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:8081/subjects]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3.8.23-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      TZ: UTC
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./clickhouse.xml:/etc/clickhouse-server/config.d/listen.xml:ro
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8123/ping]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, app, -d, app]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs:3.85
+    restart: unless-stopped
+    command: server -ip=s3 -ip.bind=0.0.0.0 -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -volume.max=16 -master.volumeSizeLimitMB=32
+    volumes:
+      - s3:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "8333"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  init:
+    <<: *app
+    command: [/app/analytics, init]
+    restart: "no"
+    healthcheck: {disable: true}
+    depends_on:
+      schema-registry: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      s3: {condition: service_healthy}
+
+  producer:
+    <<: *app
+    command: [/app/producer]
+    environment:
+      GENERATE: ${GENERATE:-true}
+    ports: ["127.0.0.1:8085:8080"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  analytics:
+    <<: *app
+    command: [/app/analytics]
+    environment:
+      AGGREGATION_INTERVAL: ${AGGREGATION_INTERVAL:-30s}
+    ports: ["127.0.0.1:8082:8080"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  grafana:
+    build: ./grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboard.json:/var/lib/grafana/dashboards/cinema.json:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3000/api/health]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    <<: *app
+    profiles: [test]
+    command: [/app/integration, -test.v, -test.timeout=90s]
+    restart: "no"
+    healthcheck: {disable: true}
+    depends_on:
+      producer: {condition: service_healthy}
+
+volumes:
+  broker1:
+  broker2:
+  clickhouse:
+  postgres:
+  s3:
