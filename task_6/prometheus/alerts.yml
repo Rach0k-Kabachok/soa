@@ -1,0 +1,10 @@
+groups:
+  - name: warehouse
+    rules:
+      - alert: ConsumerLagHigh
+        expr: sum(consumer_lag{job="producer"}) > 5
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: Warehouse consumer lag exceeds 5 events

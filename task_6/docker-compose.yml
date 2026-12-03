@@ -1,0 +1,144 @@
+name: warehouse
+
+x-cassandra: &cassandra
+  image: cassandra:4.1.7
+  restart: unless-stopped
+  environment: &cassandra-env
+    CASSANDRA_CLUSTER_NAME: warehouse
+    CASSANDRA_SEEDS: cassandra-1
+    CASSANDRA_DC: dc1
+    CASSANDRA_RACK: rack1
+    CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    MAX_HEAP_SIZE: 512M
+    HEAP_NEWSIZE: 100M
+  healthcheck:
+    test: [CMD-SHELL, "cqlsh -e 'SELECT release_version FROM system.local' >/dev/null"]
+    interval: 10s
+    timeout: 10s
+    retries: 40
+    start_period: 60s
+
+x-app: &app
+  image: warehouse-app
+  build: .
+  restart: unless-stopped
+  depends_on:
+    init: {condition: service_completed_successfully}
+  healthcheck:
+    test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=20)"]
+    interval: 10s
+    timeout: 25s
+    retries: 5
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx256m
+    volumes: [kafka:/var/lib/kafka/data]
+    healthcheck:
+      test: [CMD-SHELL, "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.8.0
+    restart: unless-stopped
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: BACKWARD
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+    depends_on:
+      kafka: {condition: service_healthy}
+    ports: ["127.0.0.1:8088:8081"]
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8081/subjects]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  cassandra-1:
+    <<: *cassandra
+    container_name: cassandra-1
+    volumes: [cassandra1:/var/lib/cassandra]
+
+  cassandra-2:
+    <<: *cassandra
+    container_name: cassandra-2
+    environment:
+      <<: *cassandra-env
+      CASSANDRA_SEEDS: cassandra-1
+    volumes: [cassandra2:/var/lib/cassandra]
+    depends_on:
+      cassandra-1: {condition: service_healthy}
+
+  cassandra-3:
+    <<: *cassandra
+    container_name: cassandra-3
+    volumes: [cassandra3:/var/lib/cassandra]
+    depends_on:
+      cassandra-2: {condition: service_healthy}
+
+  init:
+    <<: *app
+    command: [python, app.py, init]
+    restart: "no"
+    healthcheck: {disable: true}
+    depends_on:
+      kafka: {condition: service_healthy}
+      schema-registry: {condition: service_healthy}
+      cassandra-1: {condition: service_healthy}
+      cassandra-2: {condition: service_healthy}
+      cassandra-3: {condition: service_healthy}
+
+  producer:
+    <<: *app
+    command: [python, app.py, producer]
+    ports: ["127.0.0.1:8087:8080"]
+
+  consumer:
+    <<: *app
+    command: [python, app.py, consumer]
+    ports: ["127.0.0.1:8086:8080"]
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+    ports: ["127.0.0.1:9096:9090"]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboard.json:/var/lib/grafana/dashboards/warehouse.json:ro
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3006}:3000"]
+
+volumes:
+  kafka:
+  cassandra1:
+  cassandra2:
+  cassandra3:
