@@ -65,5 +65,3 @@ Consumer экспортирует требуемые метрики. Producer о
 4. Зарегистрировать её через `POST /subjects/warehouse-events-value/versions` с тем же JSON.
 5. Добавить новую версию в `register_schemas`, `writer`, `encode`, явную ветку `decode` и запись новых полей в `Store.plan`, сохранив поддержку старых схем.
 6. Пересобрать сервисы и отправить события старой и новой версий; проверить Cassandra и версии subject в Registry.
-
-Пошаговое воспроизведение восьми сценариев: [DEFENSE.md](DEFENSE.md).
